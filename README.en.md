@@ -10,6 +10,18 @@ It was developed to systematically learn practical backend architecture patterns
 
 ---
 
+## Screenshots
+
+### Site Survey
+
+![Site Survey](docs/images/main1.png)
+
+### AI Enrichment of Survey Results
+
+![AI Enrichment of Survey Results](docs/images/main2.png)
+
+---
+
 ## Overview
 
 Given an Excel list of domains (with domain names in column B), this web application automatically crawls each domain to check **SSL support (including whether HTTPS is enforced), site structure (multi-signature CMS detection), and total page count**, then assigns a business evaluation (**× or 要確認 / "needs review"**) based on a page-count threshold (10 pages by default), site depth, presence of a login/member area, file-attachment support in contact forms, Basic Authentication, multilingual support, CAPTCHA on contact forms, specialized features (calendars, on-site search, chatbots), design gimmicks (video, floating buttons, accordions, tabs, modals), and rich content (Lightbox galleries, scroll animations, etc.).
@@ -62,7 +74,7 @@ The frontend is built with Streamlit. By coordinating `st.rerun()` with a backgr
   * When the site depth is measured as extremely deep and the automated measurement can't be trusted (more than 10 levels), the tool deliberately avoids forcing a numeric judgment and instead reports "needs review" for manual inspection.
 
 * **AI enrichment of survey results and page-count re-measurement (separate screen)**
-  * Selecting "調査結果のAI補完" under "機能" in the sidebar lets you upload a finished results Excel file and run any of the four enrichments below, chosen via checkboxes. The number of target rows per column is shown as soon as the file is uploaded, and progress (targets, completed, percentage) is shown with the same cards as the survey screen.
+  * Selecting "調査結果のAI補完" in the switch at the top of the page lets you upload a finished results Excel file and run any of the four enrichments below, chosen via checkboxes. The number of target rows per column is shown as soon as the file is uploaded, and progress (targets, completed, percentage) is shown as figures and a row of cells that fill up.
     * **Purpose (column K)**: Rows that are empty, shorter than 40 characters, or just a list of company names/keywords joined by separators are re-fetched and summarized into a roughly 100-character site overview via the Gemini API. Besides the top page, up to 2 pages that look like a company profile / business overview are used as source material.
     * **Structure (column H)**: Rows that are empty, have fewer than 3 items, or contain phone numbers, email addresses, external links (↗), or copyright notices are filled in. The menu found by the main survey's rules plus the menu lists on the page (`WebCrawler.collect_nav_candidates()`, up to 12) become candidates; Gemini only **picks the global-nav candidate by number**, and the item labels are taken verbatim from the site (preventing paraphrasing or invented items). If the static HTML yields no candidates at all (e.g. headers injected by JS), the top page rendered with Playwright is used instead.
     * **Contact fields (column L)**: Rows showing "問い合わせフォームなし" in a gray cell (possibly missed) and blank rows are filled in. Starting from the contact pages (up to 3 from the top page), the form pages and embedded forms (Google Forms, etc.) beyond them are followed (up to 5 pages) and fields are extracted with the main survey's rules (up to 2 pages without input fields are re-rendered with Playwright). If that fails, Gemini reads the page text, and only field names that appear verbatim on the page are used. When the site is confirmed to have no form, "問い合わせフォームなし" (or "mailto" if a `mailto:` link exists) is written. Non-gray "問い合わせフォームなし" cells are skipped, since they are usually correct (e.g. the contact page only lists a phone number).
@@ -70,6 +82,12 @@ The frontend is built with Streamlit. By coordinating `st.rerun()` with a backgr
   * Turning on "全行をやり直す" (redo all rows) re-fills the checked Purpose/Structure columns for every row (page counts that are already final are not re-measured, and Contact rows that already have fields or a non-gray "問い合わせフォームなし" are not targeted). Rows whose column M says "すでにリニューアル済のため" (already renewed) are always skipped.
   * It runs separately from the main survey, so it is unaffected by crawl speed or the Gemini free-tier rate limits. A shared minimum interval between requests (6 seconds by default) is enforced across all threads, and Gemini calls pause for 10 minutes if 429 errors persist. Sites that could not be judged by AI because of the rate limit are listed separately on screen (for Structure, the rule-based menu is used if one was found; for Contact fields, rule-based fields are written only if found).
   * Filled cells are colored light yellow and failed ones (including page counts that could not be finalized) light pink; running the output file (`{original name}_AI補完.xlsx`) through again targets only the remaining rows. The original workbook's formatting is preserved; only the rewritten cell values and row heights are updated.
+
+* **A screen that "X-rays" each surveyed site**
+  * Once a site has been surveyed, its top page is captured with Playwright, and a beam of light sweeps down it, turning the page into an X-ray film. Lines are drawn over the real positions of elements such as `<header>` and headings, and if a feature that caused a × (video, login, language switch, etc.) is within the captured area, it is framed in orange.
+  * Captures (`SnapshotService`) run on a single dedicated thread, separate from the survey itself, and only for the site shown large on screen. A failed capture never affects survey results; an illustration is shown instead, and the screen says so.
+  * The movement of the scan is a way of presenting finished results, not the crawler's actual progress. Actual progress is shown by the completed count and by the state of each film in the list below (waiting, in progress, judged).
+  * Clicking a film shows that site. The animation is skipped when the OS "reduce motion" setting is on.
 
 * **Robust real-time UI built on session state**
   * A stateful design built around Streamlit's `st.session_state`. The `job_id` is also kept in the URL query parameters, so an in-progress job can still be tracked even if the browser is fully reloaded into a brand-new session.
@@ -85,30 +103,19 @@ The frontend is built with Streamlit. By coordinating `st.rerun()` with a backgr
 
 ---
 
-## Screenshots
-
-### Site Survey
-
-![Site Survey](docs/images/main1.png)
-
-### AI Enrichment of Survey Results
-
-![AI Enrichment of Survey Results](docs/images/main2.png)
-
----
-
 ## Tech Stack
 
 | Category | Technology |
 | --- | --- |
 | Language | Python 3.12+ |
 | Package Management | uv |
-| Web UI Framework | Streamlit (custom flat UI with CSS styling) |
+| Web UI Framework | Streamlit (an X-ray scan animation built with components v2, plus CSS) |
 | Scraping & Parsing | HTTPX, BeautifulSoup4 (prefers the `lxml` parser; optional JS rendering via Playwright) |
 | SSL Verification | Requests + truststore (verification via the OS trust store) |
 | Server Lookup | socket (forward / PTR reverse lookup), RDAP (`rdap.org`, via HTTPX) |
 | AI Summarization | Gemini API (`generateContent`, via HTTPX; default model `gemini-3.5-flash-lite`) |
 | Persistence | SQLite (WAL mode) |
+| Screenshot | Playwright (captures the top page and element positions), Pillow (thumbnails) |
 | Data Processing | OpenPyXL (Excel import/export, automatic column width / row height) |
 | Testing | Pytest |
 | Linter & Formatter | Ruff |
@@ -140,8 +147,13 @@ PYTHON-WEB-ANALYZER/
 │       │   ├── job_repository.py  # Persists jobs and assessment results to SQLite
 │       │   ├── scraper_service.py # Parallel scraping orchestration (ThreadPoolExecutor)
 │       │   ├── site_summarizer.py # Site overview summarization and global-nav selection via the Gemini API
+│       │   ├── snapshot_service.py # Captures the top page shown on the X-ray screen
 │       │   ├── ssl_checker.py     # SSL/TLS certificate and redirect verification
 │       │   └── reverse_dns_checker.py # Server lookup via reverse DNS and RDAP (for redirect targets)
+│       ├── ui/                # Screen parts
+│       │   ├── assets/            # HTML/CSS/JS of the X-ray animation
+│       │   ├── film.py            # X-ray view and its display data
+│       │   └── theme.py           # Overall look of the app
 │       ├── utils/             # Shared utilities
 │       │   ├── decorators.py      # measure_time / log_action decorators
 │       │   └── logger.py          # dictConfig-based shared logger setup
@@ -162,7 +174,9 @@ PYTHON-WEB-ANALYZER/
 │   ├── test_job_repository.py # Tests for SQLite persistence (column migration)
 │   ├── test_reverse_dns_checker.py # Tests for server lookup
 │   ├── test_site_summarizer.py # Tests for Gemini calls (summarization, rate limiting)
-│   └── test_ssl_checker.py    # Tests for SSL verification
+│   ├── test_snapshot_service.py # Tests for capturing
+│   ├── test_ssl_checker.py    # Tests for SSL verification
+│   └── test_ui.py             # Tests for display data
 ├── .gitignore
 ├── .python-version
 ├── LICENSE                    # MIT License

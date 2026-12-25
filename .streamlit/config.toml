@@ -4,3 +4,10 @@ disconnectedSessionTTL = 7200
 port = 8502
 enableCORS = false
 enableXsrfProtection = false
+
+[theme]
+base = "light"
+primaryColor = "#ff7a1f"
+backgroundColor = "#efefec"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#1b1b1a"
