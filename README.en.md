@@ -10,6 +10,18 @@ It was developed to systematically learn practical backend architecture patterns
 
 ---
 
+## Screenshots
+
+### Site Survey
+
+![Site Survey](docs/images/main1.png)
+
+### AI Enrichment of Survey Results
+
+![AI Enrichment of Survey Results](docs/images/main2.png)
+
+---
+
 ## Overview
 
 Given an Excel list of domains (with domain names in column B), this web application automatically crawls each domain to check **SSL support (including whether HTTPS is enforced), site structure (multi-signature CMS detection), and total page count**, then assigns a business evaluation (**× or 要確認 / "needs review"**) based on a page-count threshold (10 pages by default), site depth, presence of a login/member area, file-attachment support in contact forms, Basic Authentication, multilingual support, CAPTCHA on contact forms, specialized features (calendars, on-site search, chatbots), design gimmicks (video, floating buttons, accordions, tabs, modals), and rich content (Lightbox galleries, scroll animations, etc.).
@@ -88,18 +100,6 @@ The frontend is built with Streamlit. By coordinating `st.rerun()` with a backgr
 * **Shared logging infrastructure with decorators for cross-cutting concerns**
   * A shared `dictConfig`-based logger configuration (`utils/logger.py`) is applied once at app startup, writing to both the console (INFO and above) and a per-run log file with a second-level timestamp in its name (`logs/app_YYYYMMDD_HHMMSS.log`, DEBUG and above). Every module benefits from this unified logging setup just by calling `logging.getLogger(__name__)`.
   * Cross-cutting concerns such as `measure_time` (execution-time measurement) and `log_action` (start/finish logging) are factored out as decorators and applied thinly to the crawling, SSL-checking, and Excel-export code paths, keeping logging statements out of the core business logic.
-
----
-
-## Screenshots
-
-### Site Survey
-
-![Site Survey](docs/images/main1.png)
-
-### AI Enrichment of Survey Results
-
-![AI Enrichment of Survey Results](docs/images/main2.png)
 
 ---
 
