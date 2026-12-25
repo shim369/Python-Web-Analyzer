@@ -35,6 +35,8 @@ class SiteScraperService:
         self.reverse_dns_checker = ReverseDnsChecker()
         self._jobs_cache: dict[str, ScrapingJob] = {}
         self._results_cache: dict[str, list[SiteAssessment]] = {}
+        # 今まさに解析しているドメイン(SiteAssessment.id)。画面で「調査中」を示すために使う
+        self._active_ids: set[str] = set()
         self._lock = threading.Lock()
         self.max_workers = max_workers
         # 永続化層。渡されなければ自前で1つ生成する(テスト等での差し替えを想定)。
@@ -65,6 +67,11 @@ class SiteScraperService:
         total_count = len(assessments)
 
         return job, assessments, total_count, completed_count
+
+    def get_active_ids(self) -> set[str]:
+        """今まさに解析しているドメイン(SiteAssessment.id)の一覧を返す。"""
+        with self._lock:
+            return set(self._active_ids)
 
     def start_background_job(self, job: ScrapingJob, assessments: list[SiteAssessment]) -> None:
         """非同期スレッドを立ち上げて、バックグラウンドでのスクレイピングタスクを開始する。"""
@@ -107,7 +114,7 @@ class SiteScraperService:
                 max_workers=self.max_workers,
                 thread_name_prefix=f"Worker-{job_id}",
             ) as executor:
-                future_to_item = {executor.submit(self._process_single_assessment, job_id, item, job.page_threshold): item for item in assessments}
+                future_to_item = {executor.submit(self._process_and_track, job_id, item, job.page_threshold): item for item in assessments}
 
                 for future in as_completed(future_to_item):
                     item = future_to_item[future]
@@ -130,6 +137,16 @@ class SiteScraperService:
             # 致命的なエラーのみここに到達する。
             logger.exception(f"[Fatal] ジョブ {job_id} の実行中に予期せぬ致命的なエラーが発生しました: {e}")
             self._update_job_status(job_id, "failed")
+
+    def _process_and_track(self, job_id: str, item: SiteAssessment, page_threshold: int) -> None:
+        """解析中のドメインとして記録しながら、1ドメイン分の解析を行う。"""
+        with self._lock:
+            self._active_ids.add(item.id)
+        try:
+            self._process_single_assessment(job_id, item, page_threshold)
+        finally:
+            with self._lock:
+                self._active_ids.discard(item.id)
 
     def _process_single_assessment(self, job_id: str, item: SiteAssessment, page_threshold: int) -> None:
         """1ドメイン分の解析を行い、結果をitemに書き込む。
