@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from web_analyzer.core.description_enricher import DescriptionEnricher, TargetCounts
 from web_analyzer.core.excel_service import ExcelService
@@ -91,6 +92,15 @@ ENRICHED_SUFFIX = "_AI補完"
 LEGACY_ENRICHED_SUFFIXES = ("_用途補完",)
 
 
+def screen_slot(active: bool) -> DeltaGenerator:
+    """切り替わる画面ごとの置き場所。使わない間は空にして、前の画面の部品を確実に消す。
+
+    実行中は1.5秒ごとの st.rerun() でスクリプトが最後まで走りきらず、Streamlitが
+    古い部品を片付けないため、同じ位置に別の画面を描くと前の画面が崩れて残る。
+    """
+    return st.container() if active else st.empty()
+
+
 def render_enrichment_page() -> None:
     """完成した調査結果Excelに対して、K列「用途」・H列「構成」をGeminiで補完する画面。
 
@@ -133,88 +143,90 @@ def render_enrichment_page() -> None:
             st.error(f"ファイルの読み込み中にエラーが発生しました: {e}")
 
     pending_counts: TargetCounts | None = st.session_state.get("enrich_pending_counts") if uploaded else None
+    options_slot = screen_slot(bool(uploaded and pending_counts))
     if uploaded and pending_counts:
-        c_col1, c_col2, c_col3, c_col4 = st.columns(4)
-        with c_col1:
-            fill_purpose = st.checkbox(
-                "用途（K列）を補完する",
-                value=True,
-                help=f"K列が空欄・{DescriptionEnricher.MIN_DESCRIPTION_CHARS}文字未満・社名やキーワードを区切り記号で並べただけの行を要約します。",
+        with options_slot:
+            c_col1, c_col2, c_col3, c_col4 = st.columns(4)
+            with c_col1:
+                fill_purpose = st.checkbox(
+                    "用途（K列）を補完する",
+                    value=True,
+                    help=f"K列が空欄・{DescriptionEnricher.MIN_DESCRIPTION_CHARS}文字未満・社名やキーワードを区切り記号で並べただけの行を要約します。",
+                )
+            with c_col2:
+                fill_structure = st.checkbox(
+                    "構成（H列）を補完する",
+                    value=True,
+                    help=f"H列が空欄・{DescriptionEnricher.MIN_STRUCTURE_ITEMS}項目未満、または電話番号・メールアドレス・外部リンク(↗)・コピーライト表記が混ざった行を補完します。",
+                )
+            with c_col3:
+                recount_pages = st.checkbox(
+                    "ページ数（I列）を再計測する",
+                    value=True,
+                    help=(
+                        "I列が「〇〇以上」（100未満）で、時間切れによりページ数が確定しなかった行を、時間予算を延ばして巡回し直します"
+                        "（1件あたり最大10分ほどかかります。Geminiは使いません）。時間切れで「要確認」になっていた行は、調査結果（C・M・N列）も判定し直します。"
+                        "「全行をやり直す」をオンにしても、確定済みのページ数は再計測しません。"
+                    ),
+                )
+            with c_col4:
+                fill_contact = st.checkbox(
+                    "問合せ項目（L列）を補完する",
+                    value=True,
+                    help=(
+                        "L列が「問い合わせフォームなし」でセルがグレー（フォームを取り損ねた疑いがある行）、または空欄の行について、"
+                        "お問い合わせページの先のフォームページ・埋め込みフォームまで辿り、取れなければAIにページを読ませて項目を入れます。"
+                        "フォームが無いと確認できた場合は「問い合わせフォームなし」（mailtoリンクがあれば「mailto」）と入れます。"
+                        "グレーでない「問い合わせフォームなし」と、項目が取れている行は、「全行をやり直す」をオンにしても対象にしません。"
+                    ),
+                )
+            force_all = st.checkbox(
+                "全行をやり直す（文体・取り方をそろえたい場合）",
+                value=False,
+                help="オンの場合は、上でチェックした列を全行補完し直します。M列が「すでにリニューアル済のため」の行は、オン・オフにかかわらず補完しません（空欄のまま）。",
             )
-        with c_col2:
-            fill_structure = st.checkbox(
-                "構成（H列）を補完する",
-                value=True,
-                help=f"H列が空欄・{DescriptionEnricher.MIN_STRUCTURE_ITEMS}項目未満、または電話番号・メールアドレス・外部リンク(↗)・コピーライト表記が混ざった行を補完します。",
-            )
-        with c_col3:
-            recount_pages = st.checkbox(
-                "ページ数（I列）を再計測する",
-                value=True,
-                help=(
-                    "I列が「〇〇以上」（100未満）で、時間切れによりページ数が確定しなかった行を、時間予算を延ばして巡回し直します"
-                    "（1件あたり最大10分ほどかかります。Geminiは使いません）。時間切れで「要確認」になっていた行は、調査結果（C・M・N列）も判定し直します。"
-                    "「全行をやり直す」をオンにしても、確定済みのページ数は再計測しません。"
-                ),
-            )
-        with c_col4:
-            fill_contact = st.checkbox(
-                "問合せ項目（L列）を補完する",
-                value=True,
-                help=(
-                    "L列が「問い合わせフォームなし」でセルがグレー（フォームを取り損ねた疑いがある行）、または空欄の行について、"
-                    "お問い合わせページの先のフォームページ・埋め込みフォームまで辿り、取れなければAIにページを読ませて項目を入れます。"
-                    "フォームが無いと確認できた場合は「問い合わせフォームなし」（mailtoリンクがあれば「mailto」）と入れます。"
-                    "グレーでない「問い合わせフォームなし」と、項目が取れている行は、「全行をやり直す」をオンにしても対象にしません。"
-                ),
-            )
-        force_all = st.checkbox(
-            "全行をやり直す（文体・取り方をそろえたい場合）",
-            value=False,
-            help="オンの場合は、上でチェックした列を全行補完し直します。M列が「すでにリニューアル済のため」の行は、オン・オフにかかわらず補完しません（空欄のまま）。",
-        )
 
-        purpose_rows = pending_counts.eligible_rows if force_all else pending_counts.purpose_rows
-        structure_rows = pending_counts.eligible_rows if force_all else pending_counts.structure_rows
-        breakdown = []
-        if fill_purpose:
-            breakdown.append(f"用途の補完対象: {purpose_rows}件")
-        if fill_structure:
-            breakdown.append(f"構成の補完対象: {structure_rows}件")
-        if recount_pages:
-            breakdown.append(f"ページ数の再計測対象: {pending_counts.pages_rows}件")
-        if fill_contact:
-            breakdown.append(f"問合せ項目の補完対象: {pending_counts.contact_rows}件")
-        st.success(f"ファイルを正常に読み込みました。 (対象ドメイン数: {pending_counts.total_rows}件" + "".join(f" / {b}" for b in breakdown) + ")")
+            purpose_rows = pending_counts.eligible_rows if force_all else pending_counts.purpose_rows
+            structure_rows = pending_counts.eligible_rows if force_all else pending_counts.structure_rows
+            breakdown = []
+            if fill_purpose:
+                breakdown.append(f"用途の補完対象: {purpose_rows}件")
+            if fill_structure:
+                breakdown.append(f"構成の補完対象: {structure_rows}件")
+            if recount_pages:
+                breakdown.append(f"ページ数の再計測対象: {pending_counts.pages_rows}件")
+            if fill_contact:
+                breakdown.append(f"問合せ項目の補完対象: {pending_counts.contact_rows}件")
+            st.success(f"ファイルを正常に読み込みました。 (対象ドメイン数: {pending_counts.total_rows}件" + "".join(f" / {b}" for b in breakdown) + ")")
 
-        if not fill_purpose and not fill_structure and not recount_pages and not fill_contact:
-            st.warning("補完する列を1つ以上チェックしてください。")
-        elif st.button("AI補完を開始する", type="primary", use_container_width=True):
-            # 同名ファイルを同時・連続で処理しても衝突しないよう、実行ごとに専用フォルダを切る
-            work_dir = Path("temp") / f"enrich_{datetime.now().strftime('%Y%m%d%H%M%S_%f')}"
-            work_dir.mkdir(parents=True, exist_ok=True)
-            input_path = work_dir / "input.xlsx"
-            input_path.write_bytes(uploaded.getbuffer())
-            base_name = Path(uploaded.name).stem
-            for suffix in (ENRICHED_SUFFIX, *LEGACY_ENRICHED_SUFFIXES):
-                base_name = base_name.removesuffix(suffix)
-            output_path = work_dir / f"{base_name}{ENRICHED_SUFFIX}.xlsx"
+            if not fill_purpose and not fill_structure and not recount_pages and not fill_contact:
+                st.warning("補完する列を1つ以上チェックしてください。")
+            elif st.button("AI補完を開始する", type="primary", use_container_width=True):
+                # 同名ファイルを同時・連続で処理しても衝突しないよう、実行ごとに専用フォルダを切る
+                work_dir = Path("temp") / f"enrich_{datetime.now().strftime('%Y%m%d%H%M%S_%f')}"
+                work_dir.mkdir(parents=True, exist_ok=True)
+                input_path = work_dir / "input.xlsx"
+                input_path.write_bytes(uploaded.getbuffer())
+                base_name = Path(uploaded.name).stem
+                for suffix in (ENRICHED_SUFFIX, *LEGACY_ENRICHED_SUFFIXES):
+                    base_name = base_name.removesuffix(suffix)
+                output_path = work_dir / f"{base_name}{ENRICHED_SUFFIX}.xlsx"
 
-            new_job = enricher.start_background_job(
-                input_path,
-                output_path,
-                force_all=force_all,
-                fill_purpose=fill_purpose,
-                fill_structure=fill_structure,
-                recount_pages=recount_pages,
-                fill_contact=fill_contact,
-            )
-            st.session_state.enrich_job_id = new_job.id
-            st.query_params["enrich_job_id"] = new_job.id
-            st.session_state.enrich_uploader_key = st.session_state.get("enrich_uploader_key", 0) + 1
-            st.session_state.enrich_file_fingerprint = None
-            st.session_state.enrich_pending_counts = None
-            st.rerun()
+                new_job = enricher.start_background_job(
+                    input_path,
+                    output_path,
+                    force_all=force_all,
+                    fill_purpose=fill_purpose,
+                    fill_structure=fill_structure,
+                    recount_pages=recount_pages,
+                    fill_contact=fill_contact,
+                )
+                st.session_state.enrich_job_id = new_job.id
+                st.query_params["enrich_job_id"] = new_job.id
+                st.session_state.enrich_uploader_key = st.session_state.get("enrich_uploader_key", 0) + 1
+                st.session_state.enrich_file_fingerprint = None
+                st.session_state.enrich_pending_counts = None
+                st.rerun()
 
     enrich_job_id = st.session_state.enrich_job_id
     if not enrich_job_id:
@@ -406,16 +418,20 @@ with h_name:
     operator_name = st.text_input("担当者名", value="", placeholder="担当者名を入力", key="operator_name", label_visibility="collapsed")
 
 # AI補完はサイト調査とは独立した画面として表示する(調査ジョブはその間もバックグラウンドで継続する)
+job_id = st.session_state.current_job_id
+upload_slot = screen_slot(mode == MODE_SCRAPE and not job_id)
+live_slot = screen_slot(mode == MODE_SCRAPE and bool(job_id))
+enrich_slot = screen_slot(mode == MODE_ENRICH)
 if mode == MODE_ENRICH:
-    render_enrichment_page()
+    with enrich_slot:
+        render_enrichment_page()
     st.stop()
 
 # 4. アップロード(調査の実行中・結果表示中は出さない)
 uploaded_file = None
-job_id = st.session_state.current_job_id
 upload_area = None
 if not job_id:
-    film_col, upload_area = st.columns([3, 2], gap="large", vertical_alignment="center")
+    film_col, upload_area = upload_slot.columns([3, 2], gap="large", vertical_alignment="center")
     with film_col:
         film_view({"mode": "idle"}, key="film_idle")
     with upload_area:
@@ -459,7 +475,7 @@ if uploaded_file and current_file_fingerprint != st.session_state.get("imported_
     except Exception as e:
         st.session_state.imported_file_fingerprint = current_file_fingerprint
         st.session_state.pending_import = None
-        st.error(f"ファイルのインポート処理中にエラーが発生しました: {e}")
+        upload_slot.error(f"ファイルのインポート処理中にエラーが発生しました: {e}")
 
 if upload_area is not None and st.session_state.get("pending_import"):
     job, assessments = st.session_state.pending_import
@@ -501,8 +517,9 @@ if job_id:
 
     if current_job_opt:
         # 完了後の操作(ダウンロード等)は、画面を開いてすぐ見える上側に置く
-        result_area = st.container()
-        capturing = render_live_view(current_job_opt, assessments, scraper_service.get_active_ids())
+        result_area = live_slot.container()
+        with live_slot:
+            capturing = render_live_view(current_job_opt, assessments, scraper_service.get_active_ids())
 
         # リセット処理を共通化するためのヘルパー関数/ボタン処理
         def clear_current_job() -> None:
@@ -558,7 +575,8 @@ if job_id:
                 if st.button("画面をクリア", key="clear_btn_interrupted", type="secondary"):
                     clear_current_job()
 
-        render_criteria()
+        with live_slot:
+            render_criteria()
         if current_job_opt.status == "processing" or capturing:
             # 調査が終わっていても、映すサイトの撮影が終わるまでは更新を続ける
             time.sleep(1.5)
@@ -569,4 +587,5 @@ if job_id:
         st.query_params.pop("job_id", None)
         st.rerun()
 else:
-    render_criteria()
+    with upload_slot:
+        render_criteria()
