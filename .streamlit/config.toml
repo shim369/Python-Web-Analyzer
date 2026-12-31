@@ -6,8 +6,8 @@ enableCORS = false
 enableXsrfProtection = false
 
 [theme]
-base = "light"
-primaryColor = "#ff7a1f"
-backgroundColor = "#efefec"
-secondaryBackgroundColor = "#ffffff"
-textColor = "#1b1b1a"
+base = "dark"
+primaryColor = "#57c7ff"
+backgroundColor = "#0b0b10"
+secondaryBackgroundColor = "#1b1a22"
+textColor = "#f3f1ec"

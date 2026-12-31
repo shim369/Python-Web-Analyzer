@@ -1,48 +1,53 @@
-from web_analyzer.core.snapshot_service import Snapshot
+import base64
+import inspect
+import re
+from dataclasses import asdict
+from pathlib import Path
+
+from web_analyzer.core import evaluator
+from web_analyzer.core.description_enricher import DescriptionEnricher
 from web_analyzer.models import SiteAssessment
-from web_analyzer.ui.film import build_films, build_shown, choose_shown, leading_int
-from web_analyzer.ui.theme import MAX_CELLS, cell_classes
+from web_analyzer.ui.disc import CRITERIA, summarize
+from web_analyzer.ui.enrich import EnrichOptions
+from web_analyzer.ui.parts import UploadedExcel, parse_upload
 
 
-def _item(item_id: str, result: str = "", **kwargs: str) -> SiteAssessment:
-    return SiteAssessment(id=item_id, job_id="j", domain_name=f"{item_id}.example", evaluation_result=result, **kwargs)  # type: ignore[arg-type]
+def _item(item_id: str, result: str = "", reason: str = "") -> SiteAssessment:
+    return SiteAssessment(id=item_id, job_id="j", domain_name=f"{item_id}.example", evaluation_result=result, rejection_reason=reason)
 
 
-def test_leading_int() -> None:
-    assert [leading_int(v) for v in (12, "36以上", "要確認", None)] == [12, 36, 0, 0]
+def test_criteria_match_reasons_written_by_evaluator() -> None:
+    """判定側の文言が変わると円の件数が0のままになるため、過不足なく一致することを確かめる。"""
+    source = Path(evaluator.__file__).read_text(encoding="utf-8")
+    written = set(re.findall(r'reasons\.append\("(.+?)"\)', source))
+    assert {c.reason for _, items in CRITERIA for c in items} == written
 
 
-def test_choose_shown_moves_to_unseen_done_site() -> None:
-    items = [_item("a", "×"), _item("b", "要確認"), _item("c")]
-    assert choose_shown(items, None, set(), False) == "b"
-    # スキャンを見せている途中は移らない
-    assert choose_shown(items, "b", {"b"}, False) == "b"
-    assert choose_shown(items, "b", {"b"}, True) == "a"
-    # 新しく終わったサイトが無ければ、そのまま
-    assert choose_shown(items, "a", {"a", "b"}, True) == "a"
-    assert choose_shown([_item("c")], None, set(), True) is None
+def test_summarize_counts_items_and_groups() -> None:
+    items = [
+        _item("a", "×", "ページ数が多いため\nログイン・マイページ機能があるため"),
+        _item("b", "×", "ページ数が多いため\nタブ切り替えが使用されているため"),
+        _item("c", "×", "すでにリニューアル済のため"),
+        _item("d", "要確認", "サイト階層が深すぎるため、別途サイトエクスプローラー等での確認をお願いします。"),
+        _item("e"),
+    ]
+    data = summarize(items)
+    assert (data["total"], data["done"], data["ng"]) == (5, 4, 3)
+    counts = dict(zip([c.name for _, group in CRITERIA for c in group], data["counts"], strict=True))
+    assert {name: n for name, n in counts.items() if n} == {"11ページ以上": 2, "ログイン": 1, "タブ切り替え": 1}
+    # 同じ分類で2項目に該当しても1サイトと数える
+    assert data["groups"] == [2, 0, 0, 1]
 
 
-def test_build_shown_only_frames_reasons_of_the_site() -> None:
-    item = _item("a", "×", rejection_reason="ページ数が多いため\nログイン・マイページ機能があるため")
-    item.total_pages = "36以上"  # type: ignore[assignment]
-    item.max_depth = 4
-    snapshot = Snapshot(state="ready", image=b"x", hits=[{"reason": "ログイン"}, {"reason": "動画"}])
-    shown = build_shown(item, snapshot)
-    assert shown["hits"] == [{"reason": "ログイン"}]
-    assert shown["reasons"] == ["ページ数が多いため", "ログイン・マイページ機能があるため"]
-    assert (shown["pages"], shown["pagesOver"], shown["depth"], shown["deep"]) == (36, True, "4", True)
-    assert shown["image"].startswith("data:image/jpeg;base64,")
+def test_parse_upload() -> None:
+    assert parse_upload({"name": "a.xlsx", "body": base64.b64encode(b"x").decode()}) == UploadedExcel("a.xlsx", b"x")
+    assert parse_upload(None) is None
+    assert parse_upload({"name": "a.xlsx", "body": "%%%"}) is None
 
 
-def test_build_films_states() -> None:
-    films = build_films([_item("a", "×"), _item("b"), _item("c")], {"b"}, {"a": b"t"})
-    assert [f["state"] for f in films] == ["done", "active", "wait"]
-    assert films[0]["thumb"] and not films[1]["thumb"]
-
-
-def test_cell_classes() -> None:
-    assert cell_classes(0, 0, True) == []
-    assert cell_classes(2, 4, True, parallel=1) == ["on", "on", "now", ""]
-    assert cell_classes(4, 4, False) == ["on"] * 4
-    assert len(cell_classes(50, 500, True)) == MAX_CELLS
+def test_enrich_options_parse() -> None:
+    assert EnrichOptions.parse(None) is None
+    options = EnrichOptions.parse({"fill_purpose": False, "fill_structure": False, "recount_pages": False, "fill_contact": False, "force_all": True})
+    assert options is not None and options.force_all and not options.any_column
+    # 開始処理の引数名とずれると、補完を開始できなくなる
+    assert set(asdict(EnrichOptions())) <= set(inspect.signature(DescriptionEnricher.start_background_job).parameters)

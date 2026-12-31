@@ -1,4 +1,4 @@
-"""画面全体の見た目(白×黒×オレンジ)と、画面共通の小さな部品。
+"""画面全体の見た目(黒地に白)とヘッダー。本体の見た目は assets のCSSにある。
 
 基本の配色は .streamlit/config.toml の [theme] で指定し、ここでは
 Streamlitの設定だけでは変えられない部分を上書きする。
@@ -6,78 +6,57 @@ Streamlitの設定だけでは変えられない部分を上書きする。
 
 from __future__ import annotations
 
+import base64
+from pathlib import Path
+
 import streamlit as st
+
+_FONT = base64.b64encode((Path(__file__).parent / "assets" / "disc_num.woff2").read_bytes()).decode()
+
+# 数字と題字だけの書体(Archivo, SIL Open Font License)。使う文字だけを同梱し、外部には取りに行かない
+_FONT_CSS = f'<style>@font-face {{ font-family: "Disc Num"; font-weight: 800; src: url(data:font/woff2;base64,{_FONT}) format("woff2"); }}</style>'
 
 _CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;900&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap');
-.stApp { --ink: #1b1b1a; --accent: #ff7a1f; --hot: #bd3f00; }
+.stApp { --ink: #f3f1ec; --mid: #a19fab; --field: #1b1a22; --paper: #0b0b10; --accent: #57c7ff; --alert: #ffb3a8; }
 .stApp, .stApp p, .stApp label, .stApp button, .stApp input, .stApp h1, .stApp h2, .stApp h3, .stApp li {
-    font-family: "Red Hat Display", "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+    font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic Medium", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Meiryo, sans-serif;
 }
-.stApp [data-testid="stHeader"] { background: #efefec; }
-.stApp .block-container { max-width: 1280px; padding: 4.2rem clamp(1rem, 3.4vw, 2.75rem) 2rem; }
-.stApp .app-title { font-size: 34px; line-height: 1.1; font-weight: 900; color: var(--ink); white-space: nowrap; transform: translateY(-8px); }
-.lead-title { margin: .6rem 0 .6rem; font-size: 30px; line-height: 1.3; font-weight: 900; color: var(--ink); }
-.lead-text { margin: 0 0 1.2rem; font-size: 16px; line-height: 1.75; }
-
-.stApp .stButton > button, .stApp .stDownloadButton > button {
-    min-height: 48px; border-radius: 24px; padding: 0 26px; border: 2px solid var(--ink); background: transparent; color: var(--ink); transition: background .2s;
+.stApp [data-testid="stHeader"] { background: transparent; }
+.stApp .block-container { max-width: 1440px; padding: 3.5rem 40px 40px; }
+.stApp .st-key-head [data-testid="stMarkdownContainer"] { margin: 0; }
+.stApp .app-title { font: 800 28px/1.2 "Disc Num", "Helvetica Neue", Arial, sans-serif; letter-spacing: -.02em; color: var(--ink); white-space: nowrap; }
+/* 機能の切り替え。選択中は下に点を付ける */
+.stApp .st-key-app_mode button { position: relative; min-height: 44px; padding: 0 14px; border: 0; background: none !important; color: var(--mid) !important; }
+.stApp .st-key-app_mode button p { font-size: 16px; font-weight: 500; white-space: nowrap; }
+.stApp .st-key-app_mode button:hover { color: var(--ink) !important; }
+.stApp .st-key-app_mode button:is([aria-checked="true"], [kind$="Active"]) { color: var(--ink) !important; }
+.stApp .st-key-app_mode button:is([aria-checked="true"], [kind$="Active"]) p { font-weight: 700; }
+.stApp .st-key-app_mode button:is([aria-checked="true"], [kind$="Active"])::after {
+    content: ""; position: absolute; left: 50%; bottom: 2px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--ink);
 }
-.stApp .stButton > button p, .stApp .stDownloadButton > button p { font-weight: 700; font-size: 16px; }
-.stApp .stButton > button:hover, .stApp .stDownloadButton > button:hover { background: #fff; color: var(--ink); border-color: var(--ink); }
-.stApp .stButton > button[kind="primary"], .stApp .stDownloadButton > button[kind="primary"] { background: var(--accent); border-color: var(--accent); color: var(--ink); }
-.stApp .stButton > button[kind="primary"]:hover, .stApp .stDownloadButton > button[kind="primary"]:hover { background: #ff9147; border-color: #ff9147; }
-.stApp button:focus-visible { outline: 3px solid var(--hot); outline-offset: 2px; }
+.stApp .st-key-operator_name { width: 240px; }
+.stApp .st-key-operator_name [data-testid="stTextInputRootElement"] { height: 46px; border: 1px solid transparent; border-radius: 23px; background: var(--field); }
+.stApp .st-key-operator_name [data-testid="stTextInputRootElement"]:focus-within { border-color: var(--accent); }
+.stApp .st-key-operator_name [data-baseweb="base-input"] { background: none; }
+.stApp .st-key-operator_name input { padding: 0 22px; color: var(--ink); }
+.stApp .st-key-operator_name input::placeholder { color: var(--mid); -webkit-text-fill-color: var(--mid); opacity: 1; }
 
-.stApp [data-testid="stButtonGroup"] button { min-height: 44px; border-color: var(--ink); background: transparent; color: var(--ink); }
-.stApp [data-testid="stButtonGroup"] button[aria-checked="true"], .stApp [data-testid="stButtonGroup"] button[kind$="Active"],
-.stApp [data-testid="stButtonGroup"] button[kind$="Active"]:hover { background: var(--ink) !important; color: #fff !important; border-color: var(--ink) !important; }
-.stApp [data-testid="stButtonGroup"] button p { font-weight: 700; }
+.stApp button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 640px) {
+    .stApp .block-container { padding: 3.5rem 18px 32px; }
+    .stApp .app-title { font-size: 24px; }
+    .stApp .st-key-operator_name { flex: 1 0 100% !important; width: 100% !important; }
+}
 
-.figures { display: flex; flex-wrap: wrap; gap: 8px 48px; margin: .4rem 0 1rem; color: var(--ink); }
-.figures div { font-size: 15px; }
-.figures b { display: block; font-size: 52px; line-height: 1.1; font-weight: 900; font-variant-numeric: tabular-nums; }
-.figures small { font-size: 18px; font-weight: 500; margin-left: 4px; }
-
-.cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 3px; margin-bottom: 1.2rem; }
-.cells i { height: 18px; background: #fff; box-shadow: inset 0 0 0 1px #cfcfc9; }
-.cells i.on { background: var(--accent); box-shadow: none; }
-.cells i.now { animation: cell 1.2s ease-in-out infinite alternate; }
-@keyframes cell { from { background: #fff; } to { background: #ffc79e; } }
-@media (prefers-reduced-motion: reduce) { .cells i.now { animation: none; } }
 </style>
 """
 
-# マス目で表す最大数。これより多い場合は割合で塗る
-MAX_CELLS = 120
-
 
 def apply_theme() -> None:
-    st.markdown(_CSS, unsafe_allow_html=True)
+    st.markdown(_FONT_CSS + _CSS, unsafe_allow_html=True)
 
 
-def render_lead(title: str, text: str) -> None:
-    st.markdown(f'<div class="lead-title">{title}</div><p class="lead-text">{text}</p>', unsafe_allow_html=True)
-
-
-def render_figures(figures: list[tuple[str, str, str]]) -> None:
-    """(ラベル, 数値, 単位)を大きな数字で横に並べる。"""
-    body = "".join(f"<div>{label}<b>{value}<small>{unit}</small></b></div>" for label, value, unit in figures)
-    st.markdown(f'<div class="figures">{body}</div>', unsafe_allow_html=True)
-
-
-def cell_classes(done: int, total: int, running: bool, parallel: int = 5) -> list[str]:
-    """進捗を表すマス目の、1マスごとのクラス名を返す。"""
-    if total <= 0:
-        return []
-    count = min(total, MAX_CELLS)
-    filled = done * count // total
-    active = parallel if running else 0
-    return ["on" if i < filled else "now" if i < filled + active else "" for i in range(count)]
-
-
-def render_cells(done: int, total: int, running: bool) -> None:
-    """Excelのセルが埋まっていくように、進捗をマス目で表す。"""
-    body = "".join(f'<i class="{c}"></i>' for c in cell_classes(done, total, running))
-    st.markdown(f'<div class="cells" role="img" aria-label="{total}件中{done}件完了">{body}</div>', unsafe_allow_html=True)
+def mark_operator_missing() -> None:
+    """担当者名の入力欄に、未入力の印(枠線)を付ける。"""
+    st.markdown('<style>.stApp .st-key-operator_name [data-testid="stTextInputRootElement"] { border-color: var(--alert); }</style>', unsafe_allow_html=True)

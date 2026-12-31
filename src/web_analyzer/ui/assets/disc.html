@@ -1,0 +1,34 @@
+<div class="survey">
+  <section class="disc" data-mode="idle">
+    <div class="plate">
+      <svg class="rings" viewBox="0 0 660 640" role="img" aria-label="判定項目ごとの該当サイトの割合"></svg>
+      <div class="hub" aria-hidden="true"><b></b><span></span></div>
+      <label class="drop"><input class="file sr" type="file" accept=".xlsx"><strong>Excelを<br>ここに</strong><span class="fname">ファイルを選択</span></label>
+    </div>
+
+    <div class="side">
+      <div class="when-idle">
+        <h2 class="lead-title">サイトの中身を<br>透視する</h2>
+        <p class="lead-text">B列にドメイン名が入ったExcelを入れてください。</p>
+        <div class="actions"><button type="button" class="primary start">調査を開始する</button><p class="note" role="status"></p></div>
+      </div>
+      <div class="when-run" hidden>
+        <h2 class="status"></h2>
+        <p class="live-line"><span class="done"></span><span class="pct"></span></p>
+        <div class="verdict">
+          <div class="ng" role="img"><svg viewBox="0 0 60 60" aria-hidden="true"><path d="M8 8L52 52M52 8L8 52" stroke="currentColor" stroke-width="16"/></svg><span class="ng-n"></span><small>件</small></div>
+          <div class="chk"><span>要確認</span><b></b></div>
+        </div>
+        <ul class="groups"></ul>
+        <div class="actions when-end">
+          <button type="button" class="primary download"><svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M11 1v15M4 9.5l7 7 7-7M1 22h20"/></svg>調査結果Excelをダウンロード</button>
+          <button type="button" class="plain clear"></button>
+          <p class="note" role="status"></p>
+        </div>
+      </div>
+    </div>
+    <ul class="items meter" aria-label="判定項目ごとの該当サイト数"></ul>
+  </section>
+
+  <details class="criteria"><summary><b></b><span>いずれかに該当すると × になります</span></summary><div></div></details>
+</div>

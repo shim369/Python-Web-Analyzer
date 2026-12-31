@@ -1,0 +1,111 @@
+/* 円の画面。書体 "Disc Num" はShadow DOMの中では定義できないため、theme.py がページ側で読み込む */
+.survey {
+  --bg: #0b0b10; --fg: #f3f1ec; --mid: #a19fab; --line: #2c2b35; --track: #22212a; --field: #1b1a22;
+  --g0: #57c7ff; --g1: #ff5d8f; --g2: #5fe3a1; --g3: #ffb13d; --alert: #ffb3a8;
+  --num: "Disc Num", "Helvetica Neue", Arial, sans-serif;
+  --text: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic Medium", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Meiryo, sans-serif;
+  color: var(--fg); font: 500 16px/1.6 var(--text);
+}
+* { box-sizing: border-box; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid var(--g0); outline-offset: 3px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- 円と数字。data-mode は idle(開始) / live(調査中) / done(結果) / stopped(中断) ---- */
+.disc { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); align-items: center; gap: 32px 56px; }
+.plate { position: relative; justify-self: center; width: 100%; max-width: clamp(540px, calc((100vh - 210px) * 1.03), 780px); }
+.rings { display: block; width: 100%; height: auto; }
+.rings text { font-family: var(--text); fill: var(--fg); }
+.rings .n { font-family: var(--num); font-weight: 800; }
+.rings .scale { fill: var(--mid); font-size: 12px; }
+.rings .axis { stroke: #4b4957; stroke-width: 1; }
+.rings .track, .rings .fill { fill: none; stroke-width: 8; }
+.rings .track { stroke: var(--track); }
+.rings .fill { transition: stroke-dasharray .7s ease-out, opacity .15s; }
+.rings .lead { fill: none; stroke: var(--c); stroke-opacity: .5; stroke-width: 1; }
+.rings .name, .rings .cnt { font-size: 14.5px; }
+.rings .cnt { font-size: 15px; }
+.rings .hitarea { fill: none; stroke: transparent; stroke-width: 11; pointer-events: stroke; }
+.rings .labelarea { fill: transparent; }
+.rings.focus .ring { opacity: .28; }
+.rings.focus .ring.on { opacity: 1; }
+.ring { transition: opacity .15s; }
+.hub { position: absolute; left: 50%; top: 50.31%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; white-space: nowrap; }
+.hub b { display: block; font: 800 clamp(30px, 7.6cqw, 56px)/1 var(--num); letter-spacing: -.04em; }
+.hub span { display: block; margin-top: 6px; font-size: clamp(12px, 2.4cqw, 17px); line-height: 1.3; color: var(--mid); }
+.plate { container-type: inline-size; }
+
+.g0 { --c: var(--g0); } .g1 { --c: var(--g1); } .g2 { --c: var(--g2); } .g3 { --c: var(--g3); }
+.fill { stroke: var(--c); }
+
+/* 開始画面: 円の中心がそのままファイルの入れ口になる */
+.drop { position: absolute; left: 50%; top: 50.31%; width: 46%; aspect-ratio: 1; transform: translate(-50%, -50%); display: grid; place-content: center; justify-items: center; gap: 10px; padding: 8%; border-radius: 50%; background: var(--fg); color: var(--bg); text-align: center; cursor: pointer; transition: transform .15s; }
+.drop strong { font-size: clamp(22px, 6.2cqw, 42px); line-height: 1.25; font-weight: 900; }
+.drop span { font-size: clamp(12px, 2.6cqw, 16px); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; max-width: 100%; overflow-wrap: anywhere; line-height: 1.4; }
+.disc.over .drop { transform: translate(-50%, -50%) scale(1.06); }
+.drop:focus-within { outline: 3px solid var(--g0); outline-offset: 4px; }
+.disc[data-mode="idle"] .ring, .disc[data-mode="idle"] .hub, .disc[data-mode="idle"] .meter { display: none; }
+.disc:not([data-mode="idle"]) .drop, .disc:not([data-mode="idle"]) .blank { display: none; }
+.blank { fill: none; stroke: #3a3945; stroke-width: 1.4; }
+.tick { stroke: var(--fg); stroke-width: 2; }
+
+.side h2 { font-size: 21px; line-height: 1.5; font-weight: 700; text-wrap: balance; }
+.side .lead-title { font-size: 40px; line-height: 1.3; font-weight: 900; }
+.lead-text { margin-top: 14px; color: var(--mid); }
+.verdict { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin: 14px 0 22px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.ng { display: flex; align-items: flex-end; gap: 14px; }
+.ng svg { width: .62em; height: .62em; margin-bottom: .1em; flex: none; }
+.ng { font: 800 100px/.8 var(--num); letter-spacing: -.045em; }
+.ng.long { font-size: 78px; }
+.ng small { font: 700 20px/1 var(--text); letter-spacing: 0; }
+.chk { text-align: right; color: var(--mid); }
+.chk span { display: block; font-size: 15px; font-weight: 700; line-height: 1.2; margin-bottom: 8px; }
+.chk b { display: block; font: 800 46px/.8 var(--num); letter-spacing: -.03em; }
+.groups li { display: grid; grid-template-columns: 17px 1fr auto 76px; align-items: baseline; gap: 14px; padding: 9px 0; font-size: 18px; }
+.groups li::before, .items li::before { content: ""; width: 15px; height: 15px; border-radius: 3px; background: var(--c); align-self: center; }
+.groups small { font-size: 15px; color: var(--mid); }
+.groups b { font: 800 25px/1 var(--num); color: var(--c); text-align: right; }
+.live-line { margin-top: 14px; font-size: 15px; color: var(--mid); display: flex; flex-wrap: wrap; gap: 2px 20px; }
+.actions { display: grid; gap: 12px; margin-top: 26px; }
+.primary { min-height: 64px; padding: 0 28px; border: 0; border-radius: 32px; background: var(--fg); color: var(--bg); font-size: 19px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 14px; }
+.primary:hover { background: #fff; }
+.primary svg { width: 22px; height: 24px; flex: none; }
+.plain { justify-self: center; min-height: 44px; padding: 0 20px; border: 0; background: none; color: var(--mid); font-weight: 700; }
+.plain:hover { color: var(--fg); }
+.note { min-height: 26px; font-size: 15px; text-align: center; color: var(--mid); }
+.note.bad { color: var(--alert); }
+
+/* 円の中の項目名は小さい画面では読めないため、同じ内容の表に切り替える */
+.items { grid-column: 1 / -1; }
+.items li { display: grid; grid-template-columns: 11px minmax(0, 9em) 1fr 3.4em; align-items: center; gap: 12px; padding: 4px 0; font-size: 15px; }
+.items li::before { width: 11px; height: 11px; }
+.items i { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.items i::before { content: ""; display: block; height: 100%; width: var(--w, 0%); background: var(--c); }
+.items b { font: 800 16px/1 var(--num); text-align: right; }
+
+.criteria { margin-top: 28px; border-top: 1px solid var(--line); }
+.criteria summary { padding: 16px 0; font-weight: 700; cursor: pointer; }
+.criteria summary b { font-weight: 700; }
+.criteria summary span { margin-left: 14px; font-weight: 500; color: var(--mid); }
+.criteria div { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px 32px; padding: 4px 0 12px; }
+.criteria h3 { margin: 0 0 6px; font-size: 16px; color: var(--c); }
+.criteria li { font-size: 15px; line-height: 1.75; color: #d2d0d8; }
+
+@media (min-width: 641px) { .items { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@media (max-width: 1080px) {
+  .disc { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .side { width: 100%; max-width: 560px; justify-self: center; }
+  .plate { max-width: 660px; }
+}
+@media (max-width: 640px) {
+  .rings .label, .rings .lead { display: none; }
+  .ng { font-size: 76px; } .ng.long { font-size: 58px; } .chk b { font-size: 36px; }
+  .side .lead-title { font-size: 32px; }
+  .groups li { grid-template-columns: 15px 1fr auto 62px; font-size: 16px; gap: 10px; }
+  .primary { font-size: 17px; padding: 0 16px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

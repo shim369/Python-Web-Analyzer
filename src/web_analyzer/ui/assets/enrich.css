@@ -1,0 +1,54 @@
+/* ---- 調査結果のAI補完。disc.css に続けて読み込む。
+   色はExcelのセルと同じ意味: 淡い黄色 = 補完できた / 淡いピンク = できなかった ---- */
+.survey { --ok: #ffe48a; --miss: #ff9db8; }
+.enrich .rings .track, .enrich .rings .goal, .enrich .rings .ok, .enrich .rings .miss { stroke-width: 28; }
+.enrich .rings .goal, .enrich .rings .ok, .enrich .rings .miss, .enrich .rings .prog { fill: none; transition: stroke-dasharray .7s ease-out; }
+.enrich .goal { stroke: var(--fg); }
+.enrich .ok { stroke: var(--ok); } .enrich .miss { stroke: var(--miss); }
+.enrich .prog { stroke: var(--fg); stroke-width: 7; }
+.enrich .progtrack { fill: none; stroke: var(--track); stroke-width: 7; }
+.enrich .rings .name { font-size: 18px; font-weight: 700; } .enrich .rings .cnt { font-size: 24px; } .enrich .rings .colm { font-size: 13px; fill: var(--mid); }
+.enrich .col.off { opacity: .3; }
+.enrich[data-mode="live"] .goal { opacity: .3; }
+.enrich:not([data-mode="live"]) .prog, .enrich:not([data-mode="live"]) .progtrack { display: none; }
+.enrich:not([data-mode="done"]) .ok, .enrich:not([data-mode="done"]) .miss, .enrich[data-mode="done"] .goal { display: none; }
+.enrich:is([data-mode="nokey"], [data-mode="failed"], [data-mode="interrupted"]) :is(.col, .meter) { display: none; }
+.disc.enrich:is([data-mode="nokey"], [data-mode="failed"], [data-mode="interrupted"]) .blank { display: inline; }
+.enrich .drop { width: 37%; padding: 0; }
+.enrich .drop strong { font-size: clamp(17px, 5.2cqw, 34px); }
+.enrich .drop span { max-width: 76%; }
+.hub b.word { font: 900 clamp(20px, 5cqw, 34px)/1.3 var(--text); letter-spacing: 0; }
+.enrich .side h2 + p { margin-top: 12px; }
+.picked { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; color: var(--mid); font-size: 15px; overflow-wrap: anywhere; }
+.picked label { min-height: 44px; display: inline-flex; align-items: center; color: var(--fg); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.picked label:hover { color: #fff; }
+.opts { margin-top: 6px; border-top: 1px solid var(--line); }
+.opts label { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 14px; min-height: 58px; border-bottom: 1px solid var(--line); font-size: 17px; cursor: pointer; }
+.opts input { width: 22px; height: 22px; margin: 0; accent-color: var(--fg); }
+.opts small { color: var(--mid); font-size: 14px; margin-left: 10px; white-space: nowrap; }
+.opts b { font: 800 24px/1 var(--num); }
+.opts b i { font: 500 14px/1 var(--text); margin-left: 4px; color: var(--mid); }
+.opts .all { border-bottom: 0; font-size: 15px; color: var(--mid); }
+.opts input:checked + span { color: var(--fg); }
+.opts input:not(:checked) ~ b { opacity: .4; }
+.bigdone { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 22px 0 16px; font: 800 100px/.8 var(--num); letter-spacing: -.045em; }
+.enrich .side h2 + .bigdone { margin-top: 22px; }
+.bigdone small { font: 500 20px/1.2 var(--text); letter-spacing: 0; color: var(--mid); }
+.table { width: 100%; border-collapse: collapse; margin-top: 18px; }
+.table th { padding: 0 0 8px; border-bottom: 1px solid #55535f; font-size: 13.5px; font-weight: 500; color: var(--mid); text-align: right; white-space: nowrap; }
+.table td { padding: 11px 0; border-bottom: 1px solid var(--line); text-align: right; font: 800 23px/1.2 var(--num); }
+.table :is(th, td):first-child { text-align: left; }
+.table tbody th { padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 17px; font-weight: 700; color: var(--fg); }
+.table .t { color: var(--mid); } .table .o { color: var(--ok); } .table .m { color: var(--miss); }
+.table thead .o::before, .table thead .m::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: currentColor; }
+.hint { margin-top: 14px; font-size: 15px; line-height: 1.75; color: #d2d0d8; }
+.warn { margin-top: 16px; padding: 14px 18px; border-radius: 12px; background: #2a1c22; font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; }
+.side code { padding: 1px 6px; border-radius: 4px; background: var(--field); font-size: .92em; overflow-wrap: anywhere; }
+.criteria .conds { max-width: 900px; margin: 0; padding: 4px 0 12px; }
+.criteria dt { margin-top: 10px; font-weight: 700; font-size: 15px; }
+.criteria dd { margin: 0; font-size: 15px; line-height: 1.75; color: #d2d0d8; }
+@media (max-width: 640px) {
+  .bigdone { font-size: 76px; }
+  .table tbody th { font-size: 15px; } .table td { font-size: 20px; }
+  .opts label { font-size: 16px; }
+}

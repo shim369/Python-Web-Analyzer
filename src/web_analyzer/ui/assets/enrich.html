@@ -1,0 +1,55 @@
+<div class="survey">
+  <section class="disc enrich" data-mode="idle">
+    <div class="plate">
+      <svg class="rings" viewBox="0 0 660 640" role="img" aria-label="補完する列の輪"></svg>
+      <div class="hub" aria-hidden="true"><b></b><span></span></div>
+      <label class="drop"><input class="file sr" id="enrich-file" type="file" accept=".xlsx"><strong>調査結果の<br>Excelを</strong><span>ファイルを選択</span></label>
+    </div>
+    <div class="side">
+      <div data-for="idle">
+        <h2 class="lead-title">調査結果の<br>AI補完</h2>
+        <p class="lead-text">このツールで出力した調査結果Excelを入れてください。空欄や分かりにくい行を、サイトを取り直してGeminiで補完します。</p>
+        <p class="note" role="status"></p>
+      </div>
+      <div data-for="ready" hidden>
+        <h2>補完する列を選ぶ</h2>
+        <p class="picked"><span class="fname"></span><label for="enrich-file">ファイルを変更</label></p>
+        <div class="opts"></div>
+        <div class="actions"><button type="button" class="primary run">AI補完を開始する</button><p class="note" role="status"></p></div>
+      </div>
+      <div data-for="live" hidden>
+        <h2>AI補完を実行中</h2>
+        <p class="bigdone"><span class="e-done"></span><small class="e-total"></small></p>
+        <p class="live-line"><span class="e-pct"></span></p>
+      </div>
+      <div data-for="done" hidden>
+        <h2>AI補完が完了しました</h2>
+        <p class="live-line e-all"></p>
+        <table class="table"><thead><tr><th scope="col">列</th><th scope="col">対象</th><th scope="col" class="o">補完</th><th scope="col" class="m">できず</th></tr></thead><tbody></tbody></table>
+        <p class="warn" hidden></p>
+        <p class="hint"></p>
+        <div class="actions">
+          <button type="button" class="primary e-download"><svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M11 1v15M4 9.5l7 7 7-7M1 22h20"/></svg>補完済みExcelをダウンロード</button>
+          <button type="button" class="plain e-clear">結果表示をクリア</button>
+        </div>
+      </div>
+      <div data-for="nokey" hidden>
+        <h2>GeminiのAPIキーが見つかりません</h2>
+        <p class="hint"><code>.streamlit/secrets.toml</code> に <code>GEMINI_API_KEY</code> を書くか、環境変数 <code>GEMINI_API_KEY</code> を設定してください。</p>
+        <p class="hint">環境変数の場合は、設定後に開き直したターミナルからアプリを起動してください。</p>
+      </div>
+      <div data-for="failed" hidden>
+        <h2>AI補完中にエラーが発生しました</h2>
+        <p class="warn e-error"></p>
+        <div class="actions"><button type="button" class="primary e-clear">画面をクリアしてやり直す</button></div>
+      </div>
+      <div data-for="interrupted" hidden>
+        <h2>前回の処理は中断されました</h2>
+        <p class="hint">アプリの再起動（Ctrl+C等による停止を含む）で止まりました。もう一度Excelを入れて、最初からやり直してください。</p>
+        <div class="actions"><button type="button" class="primary e-clear">画面をクリア</button></div>
+      </div>
+    </div>
+  </section>
+
+  <details class="criteria"><summary>補完の条件<span>どの行が対象になるか</span></summary><dl class="conds"></dl></details>
+</div>
