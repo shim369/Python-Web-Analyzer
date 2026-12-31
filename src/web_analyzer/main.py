@@ -1,21 +1,25 @@
 import logging
 import os
 import time
+from dataclasses import asdict, replace
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from web_analyzer.core.description_enricher import DescriptionEnricher, TargetCounts
+from web_analyzer.core.description_enricher import DescriptionEnricher
 from web_analyzer.core.excel_service import ExcelService
 from web_analyzer.core.job_repository import JobRepository
 from web_analyzer.core.scraper_service import SiteScraperService
 from web_analyzer.core.site_summarizer import SiteSummarizer
-from web_analyzer.core.snapshot_service import SnapshotService
 from web_analyzer.models import ScrapingJob, SiteAssessment
-from web_analyzer.ui.film import DWELL_SECONDS, build_films, build_shown, choose_shown, film_view
-from web_analyzer.ui.theme import apply_theme, render_cells, render_figures, render_lead
+from web_analyzer.ui.disc import disc_view, summarize
+from web_analyzer.ui.enrich import EnrichRequest, enrich_view, result_payload
+from web_analyzer.ui.parts import UploadedExcel, file_payload
+from web_analyzer.ui.theme import apply_theme, mark_operator_missing
 from web_analyzer.utils.logger import setup_logger
 
 # プロジェクトルートからの相対パスを指定
@@ -51,12 +55,6 @@ def get_scraper_service() -> SiteScraperService:
     if interrupted_job_ids:
         logger.warning(f"前回異常終了した中断ジョブを検知しました: {interrupted_job_ids}")
     return SiteScraperService(repository=repository)
-
-
-@st.cache_resource(show_spinner=False)
-def get_snapshot_service() -> SnapshotService:
-    """透視画面用の撮影サービス。撮影済みの画像を全セッションで共有する。"""
-    return SnapshotService()
 
 
 def resolve_gemini_api_key() -> str:
@@ -101,295 +99,217 @@ def screen_slot(active: bool) -> DeltaGenerator:
     return st.container() if active else st.empty()
 
 
-def render_enrichment_page() -> None:
-    """完成した調査結果Excelに対して、K列「用途」・H列「構成」をGeminiで補完する画面。
-
-    画面の構成(アップロード → 件数の確認 → 開始 → リアルタイム実行状況 → ダウンロード)は
-    サイト調査の画面にそろえている。
-    """
-    enricher = get_description_enricher(resolve_gemini_api_key())
-
-    render_lead(
-        "調査結果のAI補完",
-        "調査結果Excelの空欄や分かりにくい行を、サイトを取り直してGeminiで補完します。"
-        "補完できたセルは淡い黄色、できなかったセルは淡いピンクになります。列ごとの対象と補完方法は、ファイルを選ぶと出るチェック項目の「?」で確認できます。",
-    )
-
-    if not enricher.summarizer.enabled:
-        st.error(
-            "GeminiのAPIキーが見つかりません。.streamlit/secrets.toml に GEMINI_API_KEY を記載するか、"
-            "環境変数 GEMINI_API_KEY を設定してください（環境変数の場合は、設定後に開き直したターミナルからアプリを起動する必要があります）。"
-        )
-        return
-
-    if "enrich_job_id" not in st.session_state:
-        st.session_state.enrich_job_id = st.query_params.get("enrich_job_id")
-
-    uploaded = st.file_uploader(
-        "調査結果Excel（このツールで出力したファイル）を選択、またはドラッグ＆ドロップしてください",
-        type=["xlsx"],
-        key=f"enrich_uploader_{st.session_state.get('enrich_uploader_key', 0)}",
-    )
-
-    # サイト調査の画面と同様、ポーリングのrerunのたびにExcelを読み直さないよう、
-    # 新しいファイルが選択されたときだけ件数を数える
-    fingerprint = (uploaded.name, uploaded.size) if uploaded else None
-    if uploaded and fingerprint != st.session_state.get("enrich_file_fingerprint"):
-        st.session_state.enrich_file_fingerprint = fingerprint
-        try:
-            st.session_state.enrich_pending_counts = enricher.count_targets(uploaded)
-        except Exception as e:
-            st.session_state.enrich_pending_counts = None
-            st.error(f"ファイルの読み込み中にエラーが発生しました: {e}")
-
-    pending_counts: TargetCounts | None = st.session_state.get("enrich_pending_counts") if uploaded else None
-    options_slot = screen_slot(bool(uploaded and pending_counts))
-    if uploaded and pending_counts:
-        with options_slot:
-            c_col1, c_col2, c_col3, c_col4 = st.columns(4)
-            with c_col1:
-                fill_purpose = st.checkbox(
-                    "用途（K列）を補完する",
-                    value=True,
-                    help=f"K列が空欄・{DescriptionEnricher.MIN_DESCRIPTION_CHARS}文字未満・社名やキーワードを区切り記号で並べただけの行を要約します。",
-                )
-            with c_col2:
-                fill_structure = st.checkbox(
-                    "構成（H列）を補完する",
-                    value=True,
-                    help=f"H列が空欄・{DescriptionEnricher.MIN_STRUCTURE_ITEMS}項目未満、または電話番号・メールアドレス・外部リンク(↗)・コピーライト表記が混ざった行を補完します。",
-                )
-            with c_col3:
-                recount_pages = st.checkbox(
-                    "ページ数（I列）を再計測する",
-                    value=True,
-                    help=(
-                        "I列が「〇〇以上」（100未満）で、時間切れによりページ数が確定しなかった行を、時間予算を延ばして巡回し直します"
-                        "（1件あたり最大10分ほどかかります。Geminiは使いません）。時間切れで「要確認」になっていた行は、調査結果（C・M・N列）も判定し直します。"
-                        "「全行をやり直す」をオンにしても、確定済みのページ数は再計測しません。"
-                    ),
-                )
-            with c_col4:
-                fill_contact = st.checkbox(
-                    "問合せ項目（L列）を補完する",
-                    value=True,
-                    help=(
-                        "L列が「問い合わせフォームなし」でセルがグレー（フォームを取り損ねた疑いがある行）、または空欄の行について、"
-                        "お問い合わせページの先のフォームページ・埋め込みフォームまで辿り、取れなければAIにページを読ませて項目を入れます。"
-                        "フォームが無いと確認できた場合は「問い合わせフォームなし」（mailtoリンクがあれば「mailto」）と入れます。"
-                        "グレーでない「問い合わせフォームなし」と、項目が取れている行は、「全行をやり直す」をオンにしても対象にしません。"
-                    ),
-                )
-            force_all = st.checkbox(
-                "全行をやり直す（文体・取り方をそろえたい場合）",
-                value=False,
-                help="オンの場合は、上でチェックした列を全行補完し直します。M列が「すでにリニューアル済のため」の行は、オン・オフにかかわらず補完しません（空欄のまま）。",
-            )
-
-            purpose_rows = pending_counts.eligible_rows if force_all else pending_counts.purpose_rows
-            structure_rows = pending_counts.eligible_rows if force_all else pending_counts.structure_rows
-            breakdown = []
-            if fill_purpose:
-                breakdown.append(f"用途の補完対象: {purpose_rows}件")
-            if fill_structure:
-                breakdown.append(f"構成の補完対象: {structure_rows}件")
-            if recount_pages:
-                breakdown.append(f"ページ数の再計測対象: {pending_counts.pages_rows}件")
-            if fill_contact:
-                breakdown.append(f"問合せ項目の補完対象: {pending_counts.contact_rows}件")
-            st.success(f"ファイルを正常に読み込みました。 (対象ドメイン数: {pending_counts.total_rows}件" + "".join(f" / {b}" for b in breakdown) + ")")
-
-            if not fill_purpose and not fill_structure and not recount_pages and not fill_contact:
-                st.warning("補完する列を1つ以上チェックしてください。")
-            elif st.button("AI補完を開始する", type="primary", use_container_width=True):
-                # 同名ファイルを同時・連続で処理しても衝突しないよう、実行ごとに専用フォルダを切る
-                work_dir = Path("temp") / f"enrich_{datetime.now().strftime('%Y%m%d%H%M%S_%f')}"
-                work_dir.mkdir(parents=True, exist_ok=True)
-                input_path = work_dir / "input.xlsx"
-                input_path.write_bytes(uploaded.getbuffer())
-                base_name = Path(uploaded.name).stem
-                for suffix in (ENRICHED_SUFFIX, *LEGACY_ENRICHED_SUFFIXES):
-                    base_name = base_name.removesuffix(suffix)
-                output_path = work_dir / f"{base_name}{ENRICHED_SUFFIX}.xlsx"
-
-                new_job = enricher.start_background_job(
-                    input_path,
-                    output_path,
-                    force_all=force_all,
-                    fill_purpose=fill_purpose,
-                    fill_structure=fill_structure,
-                    recount_pages=recount_pages,
-                    fill_contact=fill_contact,
-                )
-                st.session_state.enrich_job_id = new_job.id
-                st.query_params["enrich_job_id"] = new_job.id
-                st.session_state.enrich_uploader_key = st.session_state.get("enrich_uploader_key", 0) + 1
-                st.session_state.enrich_file_fingerprint = None
-                st.session_state.enrich_pending_counts = None
-                st.rerun()
-
-    enrich_job_id = st.session_state.enrich_job_id
-    if not enrich_job_id:
-        return
-
-    def clear_enrich_job() -> None:
-        st.session_state.enrich_job_id = None
-        if "enrich_job_id" in st.query_params:
-            del st.query_params["enrich_job_id"]
-        st.rerun()
-
-    st.markdown("### リアルタイム実行状況")
-
-    job = enricher.get_job(enrich_job_id)
-    if job is None:
-        # AI補完のジョブはメモリ上にしか持たないため、アプリを再起動すると消える
-        st.warning("前回の処理はアプリの再起動（Ctrl+C等による停止を含む）により中断されました。お手数ですが、再度Excelをアップロードして最初からやり直してください。")
-        if st.button("画面をクリア", key="clear_btn_enrich_interrupted", type="secondary"):
-            clear_enrich_job()
-        return
-
-    percent = int(job.done / job.total * 100) if job.total else 0
-    if job.status != "processing":
-        percent = 100
-    render_figures([("補完対象数", str(job.total), "件"), ("補完完了", str(job.done), "件"), ("進捗率", str(percent), "%")])
-    render_cells(job.done if job.status == "processing" else job.total, job.total, running=job.status == "processing")
-
-    if job.status == "processing":
-        time.sleep(1.5)
-        st.rerun()
-
-    elif job.status == "completed" and job.result and job.result.output_path:
-        result = job.result
-        result_path: Path = job.result.output_path
-        summary_parts = []
-        if result.target_rows:
-            summary_parts.append(f"用途: 対象 {result.target_rows}件 / 要約 {result.summarized}件")
-        if result.structure_target_rows:
-            summary_parts.append(f"構成: 対象 {result.structure_target_rows}件 / 補完 {result.structure_filled}件")
-        if result.contact_target_rows:
-            summary_parts.append(f"問合せ項目: 対象 {result.contact_target_rows}件 / 補完 {result.contact_filled}件")
-        if result.pages_target_rows:
-            summary_parts.append(f"ページ数: 対象 {result.pages_target_rows}件 / 確定 {result.pages_confirmed}件 / 判定の更新 {result.judgement_updated}件")
-        st.success(f"AI補完が完了しました。（全 {result.total_rows}件中、" + "、".join(summary_parts or ["補完対象なし"]) + "）")
-
-        if result.rate_limited_domains:
-            st.error(
-                f"Geminiの利用上限に達したため、{len(result.rate_limited_domains)}件は用途・構成・問合せ項目をAIで判定していません。"
-                "用途は元の値のまま（ピンク）です。構成は、ルールで取れたメニューがあればそれを入れています（AIでは未確認）。"
-                "問合せ項目は、ルールで取れた場合のみ入れています（取れなければ空欄のままピンク）。"
-                "時間をおいて（1日の上限の場合は翌日以降に）、出力したファイルにもう一度かけてください。"
-            )
-            with st.expander("Geminiの利用上限で判定できなかったサイト"):
-                st.write("\n".join(f"- {d}" for d in result.rate_limited_domains))
-
-        failures = [
-            ("用途", result.failed_domains, "サイトに接続できない、またはGeminiの利用上限に達した可能性があります"),
-            ("構成", result.structure_failed_domains, "メニューがJavaScriptで描画される、またはグローバルナビらしいメニューが見つからなかった可能性があります"),
-            ("問合せ項目", result.contact_failed_domains, "お問い合わせページへのリンクが見つからない、またはフォームをAIでも判定できなかった可能性があります"),
-        ]
-        for label, domains, reason in failures:
-            if not domains:
-                continue
-            st.warning(f"{label}は{len(domains)}件を補完できなかったため、元の値のまま（セルはピンク色）です（{reason}）。出力したファイルにもう一度かけると、残りの行だけが対象になります。")
-            with st.expander(f"{label}を補完できなかったサイト"):
-                st.write("\n".join(f"- {d}" for d in domains))
-        if result.pages_unconfirmed_domains:
-            st.warning(
-                f"ページ数は{len(result.pages_unconfirmed_domains)}件が再計測しても確定しませんでした（セルはピンク色。件数が増えた行は値を更新しています）。"
-                "応答の非常に遅いサイト、またはページ数が非常に多いサイトの可能性があります。"
-            )
-            with st.expander("ページ数が確定しなかったサイト"):
-                st.write("\n".join(f"- {d}" for d in result.pages_unconfirmed_domains))
-
-        d_col1, d_col2 = st.columns([2, 1])
-        with d_col1:
-            st.download_button(
-                label="補完済みExcelをダウンロード",
-                data=result_path.read_bytes(),
-                file_name=result_path.name,
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
-                type="primary",
-            )
-        with d_col2:
-            if st.button("結果表示をクリア", use_container_width=True, key="clear_btn_enrich", type="secondary"):
-                clear_enrich_job()
-
-    else:
-        st.error(f"AI補完中にエラーが発生しました: {job.error}")
-        if st.button("画面をクリアしてやり直す", key="clear_btn_enrich_failed", type="secondary"):
-            clear_enrich_job()
+@st.cache_resource(show_spinner=False)
+def enrich_requests() -> dict[str, EnrichRequest]:
+    """ジョブごとの対象件数と選択。ジョブと同じくメモリ上に持ち、ブラウザを再読み込みしても輪を描けるようにする。"""
+    return {}
 
 
-def render_live_view(job: ScrapingJob, assessments: list[SiteAssessment], active_ids: set[str]) -> bool:
-    """調査が終わったサイトを1件ずつ大きく映し、全サイトの状況を下に並べる。
-
-    自動表示では、スキャンを見せ終えるたびに、まだ映していない完了済みのサイトへ移る。
-    フィルムが押されたら自動表示を止めて、そのサイトを映す。
-    戻り値は、映しているサイトを撮影中か(続けて画面の更新が必要か)。
-    """
-    snapshots = get_snapshot_service()
+def load_enrich_file(enricher: DescriptionEnricher, uploaded: UploadedExcel) -> None:
+    """届いた調査結果Excelの対象件数を数え、開始ボタンが押されるまでセッションに保持する。"""
     state = st.session_state
-    if state.get("film_job_id") != job.id:
-        state.film_job_id = job.id
-        state.film_shown_id = None
-        state.film_ready_at = None
-        state.film_seen = set()
-        state.film_picked = False
+    try:
+        counts = enricher.count_targets(BytesIO(uploaded.body))
+    except Exception as e:
+        # 先に選んだファイルがあれば、それはそのまま使える
+        state.enrich_error = f"ファイルを読み込めませんでした: {e}"
+        return
+    state.enrich_error = ""
+    state.enrich_upload = uploaded
+    state.enrich_request = EnrichRequest(uploaded.name, counts)
+    state.enrich_file_id = state.get("enrich_file_id", 0) + 1
 
-    by_id = {a.id: a for a in assessments}
-    if not state.film_picked:
-        ready_at = state.film_ready_at
-        can_move = ready_at is not None and time.monotonic() - ready_at >= DWELL_SECONDS
-        next_id = choose_shown(assessments, state.film_shown_id, state.film_seen, can_move)
-        if next_id != state.film_shown_id:
-            state.film_shown_id = next_id
-            state.film_ready_at = None
 
-    shown = None
-    capturing = False
-    item = by_id.get(state.film_shown_id) if state.film_shown_id else None
-    if item is not None:
-        state.film_seen.add(item.id)
-        snapshot = snapshots.request(item.id, item.domain_name)
-        capturing = snapshot.state == "capturing"
-        if not capturing and state.film_ready_at is None:
-            state.film_ready_at = time.monotonic()
-        shown = build_shown(item, snapshot)
+def start_enrichment(enricher: DescriptionEnricher, uploaded: UploadedExcel, request: EnrichRequest) -> None:
+    # 同名ファイルを同時・連続で処理しても衝突しないよう、実行ごとに専用フォルダを切る
+    work_dir = Path("temp") / f"enrich_{datetime.now().strftime('%Y%m%d%H%M%S_%f')}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    input_path = work_dir / "input.xlsx"
+    input_path.write_bytes(uploaded.body)
+    # 名前はブラウザから届くため、フォルダの指定が混ざっていても最後の部分だけを使う
+    base_name = Path(uploaded.name.replace("\\", "/")).stem
+    for suffix in (ENRICHED_SUFFIX, *LEGACY_ENRICHED_SUFFIXES):
+        base_name = base_name.removesuffix(suffix)
+    job = enricher.start_background_job(input_path, work_dir / f"{base_name}{ENRICHED_SUFFIX}.xlsx", **asdict(request.options))
+    enrich_requests()[job.id] = request
 
-    picked = film_view(
-        {
-            "mode": "live",
-            "shown": shown,
-            "picked": state.film_picked and job.status == "processing",
-            "films": build_films(assessments, active_ids, snapshots.thumbs()),
-            "done": sum(1 for a in assessments if a.evaluation_result),
-            "ng": sum(1 for a in assessments if a.evaluation_result == "×"),
-            "total": len(assessments),
-        },
-        key="film_live",
-    )
-    if picked:
-        state.film_picked = picked != "auto"
-        if picked in by_id:
-            state.film_shown_id = picked
-            state.film_ready_at = None
+    state = st.session_state
+    state.enrich_job_id = job.id
+    st.query_params["enrich_job_id"] = job.id
+    state.enrich_upload = None
+    state.enrich_request = None
+
+
+def render_enrichment_page() -> bool:
+    """完成した調査結果Excelの用途・構成・ページ数・問合せ項目を補完する画面。続けて画面の更新が必要ならTrueを返す。"""
+    enricher = get_description_enricher(resolve_gemini_api_key())
+    state = st.session_state
+    if not enricher.summarizer.enabled:
+        enrich_view({"mode": "nokey"}, key="enrich")
+        return False
+
+    if "enrich_job_id" not in state:
+        state.enrich_job_id = st.query_params.get("enrich_job_id")
+    if state.enrich_job_id:
+        return render_enrich_job(enricher, state.enrich_job_id)
+
+    request: EnrichRequest | None = state.get("enrich_request")
+    error = state.get("enrich_error", "")
+    data = {"mode": "ready" if request else "idle", "note": error, "bad": bool(error)}
+    if request:
+        data |= request.payload() | {"fileId": state.enrich_file_id}
+    event = enrich_view(data, key="enrich")
+    if event.file:
+        load_enrich_file(enricher, event.file)
         st.rerun()
-    return capturing
+    if request and event.start and event.start.any_column:
+        start_enrichment(enricher, state.enrich_upload, replace(request, options=event.start))
+        st.rerun()
+    if request and event.options:
+        state.enrich_request = replace(request, options=event.options)
+    return False
 
 
-def render_criteria() -> None:
-    """判定基準の一覧(折りたたみ)。"""
-    with st.expander("判定基準（17項目）　いずれかに該当すると × になります"):
-        groups = [
-            ("基本構成", ["11ページ以上のサイト", "サイト構成が3階層以上", "ログイン / マイページ", "ベーシック認証", "多言語対応"]),
-            ("問い合わせフォーム", ["画像認証（Captcha）", "フォームに添付機能"]),
-            ("専用機能", ["カレンダー", "サイト内検索・絞り込み検索", "チャットボット導入"]),
-            ("UI上の演出", ["動画（videoタグ / YouTube・Vimeo埋め込み）", "フローティング機能", "アコーディオン", "タブ切り替え", "モーダルウィンドウ", "画像ギャラリー", "アニメーション"]),
-        ]
-        for col, (title, items) in zip(st.columns(len(groups)), groups, strict=True):
-            with col:
-                st.markdown(f"**{title}**\n" + "".join(f"\n* {i}" for i in items))
+def render_enrich_job(enricher: DescriptionEnricher, job_id: str) -> bool:
+    """AI補完の実行中・結果・エラーの画面。"""
+    job = enricher.get_job(job_id)
+    request = enrich_requests().get(job_id)
+    if job is None or request is None:
+        # AI補完のジョブはメモリ上にしか持たないため、アプリを再起動すると消える
+        data: dict[str, Any] = {"mode": "interrupted"}
+    elif job.status == "processing":
+        data = {"mode": "live", "job": {"total": job.total, "done": job.done}, **request.payload()}
+    elif job.status == "completed" and job.result and job.result.output_path:
+        data = {"mode": "done", "result": result_payload(job.result), "download": file_payload(job.result.output_path), **request.payload()}
+    else:
+        data = {"mode": "failed", "job": {"error": job.error or "原因を特定できませんでした。"}}
+    if enrich_view(data, key="enrich").reset:
+        st.session_state.enrich_job_id = None
+        st.query_params.pop("enrich_job_id", None)
+        st.rerun()
+    return bool(data["mode"] == "live")
+
+
+STOPPED_MESSAGES = {
+    "failed": "予期せぬエラーが発生したため、処理が中断されました。",
+    "interrupted": "前回の処理はアプリの再起動（Ctrl+C等による停止を含む）により中断されました。お手数ですが、再度Excelをアップロードして最初からやり直してください。",
+}
+
+
+def import_uploaded(uploaded: UploadedExcel) -> None:
+    """届いたExcelを読み込み、開始ボタンが押されるまでセッションに保持する。"""
+    state = st.session_state
+    state.pending_import = None
+    state.pending_name = ""
+    temp_dir = Path("temp")
+    temp_dir.mkdir(exist_ok=True)
+    # タイムスタンプをつけてファイル名の競合を防ぐ
+    input_path = temp_dir / f"import_{datetime.now().strftime('%Y%m%d%H%M%S_%f')}.xlsx"
+    input_path.write_bytes(uploaded.body)
+    try:
+        job, assessments = ExcelService.import_excel(file_path=input_path, operator_name="未指定")
+    except Exception as e:
+        state.import_error = f"ファイルを読み込めませんでした: {e}"
+        return
+    if not assessments:
+        state.import_error = "B列にドメイン名が見つかりませんでした。"
+        return
+    state.import_error = ""
+    state.pending_import = (job, assessments)
+    state.pending_name = uploaded.name
+
+
+def render_start(service: SiteScraperService, operator_name: str) -> None:
+    """開始画面。円の中心でExcelを受け取り、担当者名がそろっていれば調査を始める。"""
+    state = st.session_state
+    pending = state.get("pending_import")
+    warning = state.get("start_warning")
+    # 足りなかったものがそろったら、注意書きを消す
+    if (warning == "file" and pending) or (warning == "operator" and operator_name.strip()):
+        warning = state.start_warning = None
+
+    note, bad = "", True
+    if warning == "file":
+        note = "先に、調査するExcelを円の中に入れてください。"
+    elif warning == "operator":
+        note = "調査を開始するには、画面右上に「担当者名」を入力してください。"
+        mark_operator_missing()
+    elif state.get("import_error"):
+        note = state.import_error
+    elif pending:
+        note, bad = f"ファイルを読み込みました（対象ドメイン数: {len(pending[1]):,}件）", False
+
+    event = disc_view(
+        {"mode": "idle", "fileName": state.get("pending_name", ""), "note": note, "bad": bad, "asked": state.get("operator_asked", 0)},
+        key="disc",
+    )
+    if event.file:
+        state.start_warning = None
+        import_uploaded(event.file)
+        st.rerun()
+    if not event.start:
+        return
+    if not pending:
+        state.start_warning = "file"
+        # 読み込みエラーの表示中に押された場合は、エラーの方を残す
+        if state.get("import_error"):
+            state.start_warning = None
+        st.rerun()
+    if not operator_name.strip():
+        state.start_warning = "operator"
+        state.operator_asked = state.get("operator_asked", 0) + 1
+        st.rerun()
+
+    job, assessments = pending
+    for item in assessments:
+        # Excelを入れた後に担当者名を入力しても、O列に正しい名前が入るようにする
+        item.operator_name = operator_name.strip()
+    service.start_background_job(ScrapingJob(id=job.id, operator_name=operator_name.strip(), status=job.status, created_at=job.created_at), assessments)
+    state.current_job_id = job.id
+    # リロードされてもジョブを追跡し続けられるよう、URLにも保持しておく
+    st.query_params["job_id"] = job.id
+    state.pending_import = None
+    state.pending_name = ""
+    st.rerun()
+
+
+def exported_path(job_id: str, assessments: list[SiteAssessment]) -> Path:
+    """調査結果Excelの場所。画面の更新のたびに作り直さないよう、ジョブごとに1回だけ出力する。"""
+    key = f"output_path_{job_id}"
+    if key not in st.session_state:
+        temp_dir = Path("temp")
+        temp_dir.mkdir(exist_ok=True)
+        output_path = temp_dir / f"result_{datetime.now().strftime('%Y%m%d%H%M%S')}.xlsx"
+        ExcelService.export_excel(assessments, output_path)
+        st.session_state[key] = output_path
+    path: Path = st.session_state[key]
+    return path
+
+
+def render_job(service: SiteScraperService, job_id: str) -> bool:
+    """調査中・結果・中断の画面。続けて画面の更新が必要ならTrueを返す。"""
+
+    def clear_current_job() -> None:
+        st.session_state.current_job_id = None
+        st.query_params.pop("job_id", None)
+        st.rerun()
+
+    job, assessments, _, _ = service.get_job_progress(job_id)
+    if job is None:
+        # URLに残っていたjob_idの記録が見つからない場合は、開始画面に戻す
+        clear_current_job()
+        return False
+
+    data = summarize(assessments)
+    if job.status == "completed":
+        data |= {"mode": "done", "file": file_payload(exported_path(job_id, assessments))}
+    elif job.status in STOPPED_MESSAGES:
+        data |= {"mode": "stopped", "note": STOPPED_MESSAGES[job.status], "bad": True}
+    else:
+        data["mode"] = "live"
+    if disc_view(data, key="disc").reset:
+        clear_current_job()
+    return job.status == "processing"
 
 
 apply_theme()
@@ -408,184 +328,25 @@ if "current_job_id" not in st.session_state:
     st.session_state.current_job_id = st.query_params.get("job_id")
 
 # 3. ヘッダー(機能の切り替えと担当者名)
-h_title, h_mode, h_name = st.columns([4, 4, 3], vertical_alignment="center")
-with h_title:
-    st.markdown('<div class="app-title" role="heading" aria-level="1">Web Site Analyzer</div>', unsafe_allow_html=True)
-with h_mode:
+with st.container(key="head", horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+    st.markdown('<div class="app-title" role="heading" aria-level="1">Web Site Analyzer</div>', unsafe_allow_html=True, width="content")
     # 選択中のものをもう一度押すと選択が外れてNoneになるため、その場合はサイト調査とみなす
-    mode = st.segmented_control("機能", [MODE_SCRAPE, MODE_ENRICH], default=MODE_SCRAPE, key="app_mode", label_visibility="collapsed") or MODE_SCRAPE
-with h_name:
-    operator_name = st.text_input("担当者名", value="", placeholder="担当者名を入力", key="operator_name", label_visibility="collapsed")
+    mode = st.segmented_control("機能", [MODE_SCRAPE, MODE_ENRICH], default=MODE_SCRAPE, key="app_mode", label_visibility="collapsed", width="content") or MODE_SCRAPE
+    operator_name = st.text_input("担当者名", value="", placeholder="担当者名を入力", key="operator_name", label_visibility="collapsed", width=240)
 
-# AI補完はサイト調査とは独立した画面として表示する(調査ジョブはその間もバックグラウンドで継続する)
-job_id = st.session_state.current_job_id
-upload_slot = screen_slot(mode == MODE_SCRAPE and not job_id)
-live_slot = screen_slot(mode == MODE_SCRAPE and bool(job_id))
+# 4. 本体。AI補完はサイト調査とは独立した画面として表示する(調査ジョブはその間もバックグラウンドで継続する)
+survey_slot = screen_slot(mode == MODE_SCRAPE)
 enrich_slot = screen_slot(mode == MODE_ENRICH)
+keep_polling = False
 if mode == MODE_ENRICH:
     with enrich_slot:
-        render_enrichment_page()
-    st.stop()
-
-# 4. アップロード(調査の実行中・結果表示中は出さない)
-uploaded_file = None
-upload_area = None
-if not job_id:
-    film_col, upload_area = upload_slot.columns([3, 2], gap="large", vertical_alignment="center")
-    with film_col:
-        film_view({"mode": "idle"}, key="film_idle")
-    with upload_area:
-        render_lead(
-            "サイトの中身を透視する",
-            "ドメインの一覧を読み込むと、SSL対応、サイト構成、ページ数、使われている機能を自動で調べ、リニューアルの可否を判定します。",
-        )
-        uploaded_file = st.file_uploader(
-            "B列にドメイン名が入ったExcelを選択、またはドラッグ＆ドロップしてください",
-            type=["xlsx"],
-            key=f"file_uploader_{st.session_state.get('uploader_key', 0)}",
-        )
-
-# アップローダーの値はウィジェットが生きている間ずっと保持されるため、
-# 何もガードしないと「処理中(processing)」のポーリングによる st.rerun() の
-# たびに、このブロックが毎回丸ごと再実行されてしまい、
-#   - 一時ファイルへの書き込み
-#   - Excelの再パース
-# が1.5秒おきに繰り返されて temp/ に import_*.xlsx が積み上がる原因になっていた。
-# 「同じファイルを既に読み込み済みか」を (ファイル名, サイズ) の組で覚えておき、
-# 本当に新しいファイルが選択されたときだけ読み込み処理を行うようにする。
-current_file_fingerprint = (uploaded_file.name, uploaded_file.size) if uploaded_file else None
-
-if uploaded_file and current_file_fingerprint != st.session_state.get("imported_file_fingerprint"):
-    temp_dir = Path("temp")
-    temp_dir.mkdir(exist_ok=True)
-
-    # タイムスタンプをつけてファイル名の競合を防ぐ
-    unique_filename = f"import_{datetime.now().strftime('%Y%m%d%H%M%S_%f')}.xlsx"
-    input_path = temp_dir / unique_filename
-
-    with open(input_path, "wb") as f:
-        f.write(uploaded_file.getbuffer())
-
-    try:
-        job, assessments = ExcelService.import_excel(file_path=input_path, operator_name=operator_name if operator_name.strip() else "未指定")
-        # パース結果をセッションに保持しておき、ボタン押下前の再実行(例:担当者名の
-        # 入力による再描画)ではファイルの再読み込みが起きないようにする。
-        st.session_state.imported_file_fingerprint = current_file_fingerprint
-        st.session_state.pending_import = (job, assessments)
-    except Exception as e:
-        st.session_state.imported_file_fingerprint = current_file_fingerprint
-        st.session_state.pending_import = None
-        upload_slot.error(f"ファイルのインポート処理中にエラーが発生しました: {e}")
-
-if upload_area is not None and st.session_state.get("pending_import"):
-    job, assessments = st.session_state.pending_import
-    with upload_area:
-        st.success(f"ファイルを正常に読み込みました。 (対象ドメイン数: {len(assessments)}件)")
-
-        if st.button("調査を開始する", type="primary", use_container_width=True):
-            if not operator_name.strip():
-                st.error("調査を開始するには、画面右上に「担当者名」を入力してください。")
-            else:
-                updated_job = ScrapingJob(
-                    id=job.id,
-                    operator_name=operator_name.strip(),
-                    status=job.status,
-                    created_at=job.created_at,
-                )
-
-                scraper_service.start_background_job(updated_job, assessments)
-                st.session_state.current_job_id = updated_job.id
-                # リロードされてもジョブを追跡し続けられるよう、URLにも保持しておく
-                st.query_params["job_id"] = updated_job.id
-
-                # アップローダーを空の状態に戻す(keyを変えて別ウィジェット扱いにする)。
-                # これにより、ポーリングでrerunが起き続けても uploaded_file は None に
-                # なるため、このブロック自体が二度と実行されなくなる。
-                st.session_state.uploader_key = st.session_state.get("uploader_key", 0) + 1
-                st.session_state.imported_file_fingerprint = None
-                st.session_state.pending_import = None
-
-                st.rerun()
-
-# 5. リアルタイム進行状況モニタリング
-if job_id:
-    job_progress_info = scraper_service.get_job_progress(job_id)
-    current_job_opt = job_progress_info[0]
-    assessments = job_progress_info[1]
-    total = job_progress_info[2]
-    completed = job_progress_info[3]
-
-    if current_job_opt:
-        # 完了後の操作(ダウンロード等)は、画面を開いてすぐ見える上側に置く
-        result_area = live_slot.container()
-        with live_slot:
-            capturing = render_live_view(current_job_opt, assessments, scraper_service.get_active_ids())
-
-        # リセット処理を共通化するためのヘルパー関数/ボタン処理
-        def clear_current_job() -> None:
-            st.session_state.current_job_id = None
-            if "job_id" in st.query_params:
-                del st.query_params["job_id"]
-            st.rerun()
-
-        with result_area:
-            if current_job_opt.status == "completed":
-                output_path_key = f"output_path_{job_id}"
-
-                if output_path_key not in st.session_state:
-                    temp_dir = Path("temp")
-                    temp_dir.mkdir(exist_ok=True)
-                    output_filename = f"result_{datetime.now().strftime('%Y%m%d%H%M%S')}.xlsx"
-                    output_path = temp_dir / output_filename
-                    ExcelService.export_excel(assessments, output_path)
-                    st.session_state[output_path_key] = output_path
-                else:
-                    output_path = st.session_state[output_path_key]
-
-                # 1行に並べ、ダウンロード(Primary:オレンジ)とクリア(Secondary:枠線のみ)で差別化
-                d_col0, d_col1, d_col2 = st.columns([4, 3, 2], vertical_alignment="center")
-                with d_col0:
-                    st.markdown("#### すべてのドメインの解析が完了しました")
-                with d_col1:
-                    with open(output_path, "rb") as file:
-                        st.download_button(
-                            label="調査結果Excelをダウンロード",
-                            data=file,
-                            file_name=output_path.name,
-                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            use_container_width=True,
-                            type="primary",
-                        )
-                with d_col2:
-                    if st.button(
-                        "結果表示をクリア",
-                        use_container_width=True,
-                        key="clear_btn_completed",
-                        type="secondary",
-                    ):
-                        clear_current_job()
-
-            elif current_job_opt.status == "failed":
-                st.error("予期せぬエラーが発生したため、処理が中断されました。")
-                if st.button("画面をクリアしてやり直す", key="clear_btn_failed", type="secondary"):
-                    clear_current_job()
-
-            elif current_job_opt.status == "interrupted":
-                st.warning("前回の処理はアプリの再起動（Ctrl+C等による停止を含む）により中断されました。お手数ですが、再度Excelをアップロードして最初からやり直してください。")
-                if st.button("画面をクリア", key="clear_btn_interrupted", type="secondary"):
-                    clear_current_job()
-
-        with live_slot:
-            render_criteria()
-        if current_job_opt.status == "processing" or capturing:
-            # 調査が終わっていても、映すサイトの撮影が終わるまでは更新を続ける
-            time.sleep(1.5)
-            st.rerun()
-    else:
-        # URLに残っていたjob_idの記録が見つからない場合は、アップロード画面に戻す
-        st.session_state.current_job_id = None
-        st.query_params.pop("job_id", None)
-        st.rerun()
+        keep_polling = render_enrichment_page()
 else:
-    with upload_slot:
-        render_criteria()
+    with survey_slot:
+        if st.session_state.current_job_id:
+            keep_polling = render_job(scraper_service, st.session_state.current_job_id)
+        else:
+            render_start(scraper_service, operator_name)
+if keep_polling:
+    time.sleep(1.5)
+    st.rerun()
